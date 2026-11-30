@@ -6,10 +6,10 @@ This mod adds a SpongeBob-inspired “A Few Moments Later” transition with the
 
 # Installation
 
-Install the Ultimate Asi Loader in in the game's root folder
-Extract the file "III.A.Few.Moments.Later.Mod.v1.0.zip"
-Copy the "A Few Moments Later" folder into the "modloader" folder, which is located in your game's root directory.
-Done
+1. Install the Ultimate Asi Loader in in the game's root folder
+2. Extract the file "III.A.Few.Moments.Later.Mod.v1.0.zip"
+3. Copy the "A Few Moments Later" folder into the "modloader" folder, which is located in your game's root directory.
+4. Done
 
 # AI disclosure
 The code of this mod was written by Claude Sonnet 5.5 and tested in-game by me.
