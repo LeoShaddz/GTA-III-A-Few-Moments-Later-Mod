@@ -2,6 +2,8 @@
 
 This mod ensures that if you step onto the mission marker for Joey Leone’s "The Getaway" at the wrong time, a "A Few Moments Later" transition screen—inspired by SpongeBob SquarePants appears, accompanied by the narrator’s voiceover. During this screen, the in-game time is adjusted to the correct time, and once the 2-second transition concludes, the mission begins.
 
+![Screenshot](https://i.imgur.com/UUTAsRA.png)
+
 # Installation
 
 Install the Ultimate Asi Loader in in the game's root folder
