@@ -1,10 +1,8 @@
 # GTA III A Few Moments Later Mod
 
-This mod ensures that if you step onto the mission marker for Joey Leone’s "The Getaway" at the wrong time, a "A Few Moments Later" transition screen—inspired by SpongeBob SquarePants appears, accompanied by the narrator’s voiceover. 
+This mod adds a SpongeBob-inspired “A Few Moments Later” transition with the narrator’s voiceover if you enter Joey Leone’s “The Getaway” mission marker at the wrong time. The in-game time is automatically adjusted, and the mission begins after a 2-second transition.
 
 ![Screenshot](https://i.imgur.com/UUTAsRA.png)
-
-During this screen, the in-game time is adjusted to the correct time, and once the 2-second transition concludes, the mission begins.
 
 # Installation
 
