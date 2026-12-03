@@ -2,10 +2,12 @@
 //
 // "The Getaway" (Joey Leone) so pode ser iniciada das 06:00 as 14:00. Fora desse horario o script do jogo
 // (main.scm, thread de Joey) mostra a mensagem de texto WRONGT2 ("volte no horario certo") e a missao nao inicia.
+// "Mike Lips' Last Lunch" so pode ser iniciada das 05:00 as 21:59 (script: hora >= 5 e hora <= 21); fora disso o
+// script mostra a mensagem WRONGT1.
 //
-// Este mod intercepta justamente esse aviso (PRINT_NOW com a chave WRONGT2) e, no lugar dele:
+// Este mod intercepta justamente esses avisos (PRINT_NOW com a chave WRONGT2 ou WRONGT1) e, no lugar deles:
 //   1. pausa o jogo (CTimer::StartUserPause: o script e o mundo ficam parados);
-//   2. muda o relogio para 06:00 na hora (CClock::SetGameClock);
+//   2. muda o relogio para o horario da missao na hora (CClock::SetGameClock): 06:00 na Getaway, 05:00 no Mike Lips;
 //   3. mostra a tela de carregamento SPLASH1 (a mesma usada ao trocar de ilha) com um texto no canto inferior direito
 //      (padrao: "A Few Moments Later") durante o tempo configurado no .ini;
 //   4. despausa. O script ve que agora e 06:00 e inicia a missao normalmente.
@@ -14,6 +16,7 @@
 //
 // Enderecos (gta3.exe 1.0, verificados no executavel e no main.scm do usuario):
 //   0x0043D140  call 0x529A10 dentro do handler do comando PRINT_NOW (CMessages::AddMessageJumpQ)
+//               (o mesmo handler atende os avisos WRONGT1 e WRONGT2: o texto e comparado com CText::Get("WRONGT1"/"WRONGT2"))
 //   0x0052C5A0  CText::Get(key)         (this = 0x941520)
 //   0x004733C0  CClock::SetGameClock(hours, minutes)
 //   0x004AD490 / 0x004AD4A0  CTimer::StartUserPause / EndUserPause
@@ -80,8 +83,11 @@ struct Config
     float y1, y2;
     float seconds;
     char  splash[32];
-    int   hour;
+    int   hour;           // horario da Getaway (WRONGT2)
     int   minute;
+    int   mikeEnabled;    // 1 = tambem trata a missao Mike Lips' Last Lunch (WRONGT1)
+    int   mikeHour;       // horario do Mike Lips (05:00 a 21:59)
+    int   mikeMinute;
     int   keepSplash;
     int   fontStyle;
     float fontScale;
@@ -191,6 +197,9 @@ static void LoadConfig()
     ReadStr("Settings", "Splash", "splash1", g_cfg.splash, sizeof(g_cfg.splash));
     g_cfg.hour      = Clamp(ReadInt("Settings", "TargetHour", 6), 0, 23);
     g_cfg.minute    = Clamp(ReadInt("Settings", "TargetMinute", 0), 0, 59);
+    g_cfg.mikeEnabled = ReadInt("Settings", "MikeLipsEnabled", 1);
+    g_cfg.mikeHour  = Clamp(ReadInt("Settings", "MikeLipsTargetHour", 5), 5, 21);   // janela do script: hora 5..21
+    g_cfg.mikeMinute = Clamp(ReadInt("Settings", "MikeLipsTargetMinute", 0), 0, 59);
     g_cfg.keepSplash = ReadInt("Settings", "KeepSplash", 1);
     g_cfg.fontStyle = Clamp(ReadInt("Text", "FontStyle", 2), 0, 3);
     g_cfg.fontScale = ReadFloat("Text", "FontScale", 1.0f);
@@ -279,14 +288,17 @@ static bool  g_splashOk = false;
 static wchar_t g_wtext1[128];
 static wchar_t g_wtext2[128];
 
+static int   g_targetHour = 6;      // horario a aplicar na splash atual (depende da missao interceptada)
+static int   g_targetMinute = 0;
+
 static DWORD g_printNowTarget = 0;
 static DWORD g_drawFontsTarget = 0;
 
-static bool TextIsWrongTime(const wchar_t* t)
+// 0 = nao e aviso de horario errado; 1 = WRONGT1 (Mike Lips' Last Lunch); 2 = WRONGT2 (The Getaway)
+static bool TextEquals(const wchar_t* t, const char* key)
 {
-    if (!t) return false;
     const wchar_t* want = NULL;
-    __try { want = ((TextGetFn_t)ADDR_TEXT_GET)((void*)ADDR_TEXT_OBJ, 0, "WRONGT2"); }
+    __try { want = ((TextGetFn_t)ADDR_TEXT_GET)((void*)ADDR_TEXT_OBJ, 0, key); }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     if (!want) return false;
     if (t == want) return true;
@@ -294,20 +306,37 @@ static bool TextIsWrongTime(const wchar_t* t)
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+static int WrongTimeKind(const wchar_t* t)
+{
+    if (!t) return 0;
+    if (TextEquals(t, "WRONGT2")) return 2;
+    if (TextEquals(t, "WRONGT1")) return 1;
+    return 0;
+}
+
 // substitui o "call AddMessageJumpQ" do comando PRINT_NOW
 static void __cdecl HkPrintNow(const wchar_t* text, DWORD time, DWORD flag)
 {
-    if (g_cfg.enabled && TextIsWrongTime(text))
+    if (g_cfg.enabled)
     {
-        if (g_state == ST_IDLE)
+        int kind = WrongTimeKind(text);
+        if (kind == 1 && !g_cfg.mikeEnabled)
+            kind = 0;                             // Mike Lips desligado no .ini: o jogo mostra o aviso normal
+        if (kind)
         {
-            g_state = ST_PENDING;
-            BYTE h = 0, m = 0;
-            SafeRead8(ADDR_CLOCK_HOURS, &h);
-            SafeRead8(ADDR_CLOCK_MINUTES, &m);
-            Log("The Getaway: horario errado (%02u:%02u); aviso WRONGT2 interceptado. Tela de splash pendente.", h, m);
+            if (g_state == ST_IDLE)
+            {
+                g_state = ST_PENDING;
+                g_targetHour   = (kind == 1) ? g_cfg.mikeHour   : g_cfg.hour;
+                g_targetMinute = (kind == 1) ? g_cfg.mikeMinute : g_cfg.minute;
+                BYTE h = 0, m = 0;
+                SafeRead8(ADDR_CLOCK_HOURS, &h);
+                SafeRead8(ADDR_CLOCK_MINUTES, &m);
+                Log("%s: horario errado (%02u:%02u); aviso WRONGT%d interceptado. Tela de splash pendente (relogio vai para %02d:%02d).",
+                    kind == 1 ? "Mike Lips' Last Lunch" : "The Getaway", h, m, kind, g_targetHour, g_targetMinute);
+            }
+            return;                               // o aviso original nao e mostrado
         }
-        return;                               // o aviso original nao e mostrado
     }
     if (g_printNowTarget)
         ((PrintNowFn_t)g_printNowTarget)(text, time, flag);
@@ -655,7 +684,7 @@ static void FinishSplash(const char* why)
     BYTE h = 0, m = 0;
     SafeRead8(ADDR_CLOCK_HOURS, &h);
     SafeRead8(ADDR_CLOCK_MINUTES, &m);
-    Log("The Getaway: tela de splash encerrada (%s); relogio %02u:%02u; jogo despausado.", why, h, m);
+    Log("Tela de splash encerrada (%s); relogio %02u:%02u; jogo despausado.", why, h, m);
 }
 
 static bool g_hooksInstalled = false;
@@ -766,7 +795,7 @@ static void InstallHooks()
     if (t1)
     {
         g_printNowTarget = t1;
-        Log("PRINT_NOW: call em 0x%08X desviado (destino 0x%08X %s).", (unsigned)ADDR_PRINTNOW_CALL, (unsigned)t1,
+        Log("PRINT_NOW (WRONGT1/WRONGT2): call em 0x%08X desviado (destino 0x%08X %s).", (unsigned)ADDR_PRINTNOW_CALL, (unsigned)t1,
             t1 == ADDR_PRINTNOW_FN ? "original" : "OUTRO DESTINO: outro mod mexeu");
     }
     else
@@ -811,9 +840,9 @@ static void Tick(void)
         Log("hook ativo: primeiro tick (o jogo esta chamando PeekMessage).");
         ToWide(g_cfg.text1, g_wtext1, 128);
         ToWide(g_cfg.text2, g_wtext2, 128);
-        Log("[Settings] Enabled=%d ShowText=%d Text1='%s' Text2='%s' Seconds=%.2f Splash=%s Target=%02d:%02d", g_cfg.enabled, g_cfg.showText, g_cfg.text1, g_cfg.text2, g_cfg.seconds,
-            g_cfg.splash, g_cfg.hour, g_cfg.minute);
-        Log("[Build] v4 (audio em thread + diagnostico de travadas). [Text] Shadow=%d RightEdge=%.1f Line1Shift=%.2f Line2Shift=%.2f Fade=%d FadeSeconds=%.2f", g_cfg.shadow, g_cfg.textX, g_cfg.shift1, g_cfg.shift2, g_cfg.fade, g_cfg.fadeSec);
+        Log("[Settings] Enabled=%d ShowText=%d Text1='%s' Text2='%s' Seconds=%.2f Splash=%s Target=%02d:%02d MikeLips=%d(%02d:%02d)", g_cfg.enabled, g_cfg.showText, g_cfg.text1, g_cfg.text2, g_cfg.seconds,
+            g_cfg.splash, g_cfg.hour, g_cfg.minute, g_cfg.mikeEnabled, g_cfg.mikeHour, g_cfg.mikeMinute);
+        Log("[Build] v5 (Getaway + Mike Lips' Last Lunch; audio em thread + diagnostico de travadas). [Text] Shadow=%d RightEdge=%.1f Line1Shift=%.2f Line2Shift=%.2f Fade=%d FadeSeconds=%.2f", g_cfg.shadow, g_cfg.textX, g_cfg.shift1, g_cfg.shift2, g_cfg.fade, g_cfg.fadeSec);
         InstallHooks();
     }
     if (g_state == ST_IDLE)
@@ -840,7 +869,7 @@ static void Tick(void)
         Log("LoadSplash('%s'%s) -> %s (0x%08X).", splashName, g_customAvailable ? ", personalizada" : "", g_splashOk ? "ok" : "FALHOU", (unsigned)(DWORD_PTR)spr);
 
         // 2) relogio para o horario da missao
-        __try { ((ClockFn_t)ADDR_SETCLOCK)(g_cfg.hour, g_cfg.minute); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        __try { ((ClockFn_t)ADDR_SETCLOCK)(g_targetHour, g_targetMinute); } __except (EXCEPTION_EXECUTE_HANDLER) {}
 
         // 3) pausa: o script e o mundo ficam parados enquanto a tela aparece
         __try { ((VoidFn_t)ADDR_PAUSE_START)(); } __except (EXCEPTION_EXECUTE_HANDLER) {}
@@ -848,7 +877,7 @@ static void Tick(void)
         g_stateTick = now;
         g_state = ST_ACTIVE;
         StartAudio();
-        Log("The Getaway: relogio ajustado para %02d:%02d; jogo pausado; splash por %.2f s (total com fades: %.2f s).", g_cfg.hour, g_cfg.minute, g_cfg.seconds, TotalMs() / 1000.0f);
+        Log("Relogio ajustado para %02d:%02d; jogo pausado; splash por %.2f s (total com fades: %.2f s).", g_targetHour, g_targetMinute, g_cfg.seconds, TotalMs() / 1000.0f);
         return;
     }
 
